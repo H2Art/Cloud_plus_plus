@@ -1,0 +1,49 @@
+name: Deploy to VPS
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-vps
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: make test
+      - run: make build LDFLAGS=-static
+      - name: Publish over SSH
+        env:
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_KNOWN_HOSTS: ${{ vars.VPS_KNOWN_HOSTS }}
+          VPS_DEPLOY_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$VPS_HOST" && test -n "$VPS_KNOWN_HOSTS" && test -n "$VPS_DEPLOY_KEY"
+          install -d -m 700 ~/.ssh
+          umask 077
+          printf '%s\n' "$VPS_DEPLOY_KEY" > ~/.ssh/vps-deploy
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/vps-known-hosts
+          cat >> ~/.ssh/config <<EOF
+          Host vps-deploy
+            HostName $VPS_HOST
+            User cloud-deploy
+            IdentityFile ~/.ssh/vps-deploy
+            IdentitiesOnly yes
+            UserKnownHostsFile ~/.ssh/vps-known-hosts
+            StrictHostKeyChecking yes
+          EOF
+          CLOUD_USE_BUILT_ARTIFACT=1 bash deploy/deploy.sh vps-deploy
